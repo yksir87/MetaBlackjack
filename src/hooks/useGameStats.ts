@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useSelector } from 'react-redux'
-import { RootState } from '@/application/providers/store'
+import { selectGameHistory } from '@/application/providers/store/selectors/gameSelectors'
 
 interface GameStats {
   wins: number
@@ -10,7 +10,7 @@ interface GameStats {
 }
 
 export const useGameStats = () => {
-  const { gameHistory } = useSelector((state: RootState) => state.game)
+  const gameHistory = useSelector(selectGameHistory)
   const [stats, setStats] = useState<GameStats>({
     wins: 0,
     losses: 0,

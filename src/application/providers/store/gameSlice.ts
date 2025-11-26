@@ -10,6 +10,14 @@ interface GameState {
   balance: number
 }
 
+interface SocketUpdatePayload {
+  game?: Game | null
+  fullGame?: Game | null
+  gamePatch?: Partial<Game> | null
+  userBalance?: number
+  balanceDelta?: number
+}
+
 const initialState: GameState = {
   currentGame: null,
   gameHistory: [],
@@ -130,20 +138,38 @@ const gameSlice = createSlice({
     },
     
     // NEW: Update game from WebSocket response
-    updateFromSocket: (state, action: PayloadAction<any>) => {
+    updateFromSocket: (state, action: PayloadAction<SocketUpdatePayload>) => {
       state.isLoading = false
-      if (action.payload?.game) {
+      const payload = action.payload
+
+      if (payload?.game) {
         console.log('[REDUX] Updating game from WebSocket:', {
-          playerHandCards: action.payload.game.playerHand?.cards?.length,
-          dealerHandCards: action.payload.game.dealerHand?.cards?.length,
-          gameState: action.payload.game.state,
-          playerCards: action.payload.game.playerHand?.cards,
-          dealerCards: action.payload.game.dealerHand?.cards
+          playerHandCards: payload.game.playerHand?.cards?.length,
+          dealerHandCards: payload.game.dealerHand?.cards?.length,
+          gameState: payload.game.state,
+          playerCards: payload.game.playerHand?.cards,
+          dealerCards: payload.game.dealerHand?.cards
         })
-        state.currentGame = action.payload.game
+        state.currentGame = payload.game as Game
+      } else if (payload?.fullGame) {
+        state.currentGame = payload.fullGame as Game
+      } else if (payload?.gamePatch && state.currentGame) {
+        state.currentGame = {
+          ...state.currentGame,
+          ...payload.gamePatch,
+          playerHand: payload.gamePatch.playerHand
+            ? { ...state.currentGame.playerHand, ...payload.gamePatch.playerHand }
+            : state.currentGame.playerHand,
+          dealerHand: payload.gamePatch.dealerHand
+            ? { ...state.currentGame.dealerHand, ...payload.gamePatch.dealerHand }
+            : state.currentGame.dealerHand,
+        }
       }
-      if (action.payload?.userBalance !== undefined) {
-        state.balance = action.payload.userBalance
+
+      if (typeof payload?.userBalance === 'number') {
+        state.balance = payload.userBalance
+      } else if (typeof payload?.balanceDelta === 'number' && !Number.isNaN(payload.balanceDelta)) {
+        state.balance += payload.balanceDelta
       }
     }
   },

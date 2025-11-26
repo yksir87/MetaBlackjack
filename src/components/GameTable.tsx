@@ -1,6 +1,7 @@
 'use client'
 
-import React, { memo, useMemo, useCallback, useState, useEffect } from 'react'
+import React, { memo, useMemo, useCallback, useState, useEffect, useRef } from 'react'
+import dynamic from 'next/dynamic'
 import { useDispatch, useSelector } from 'react-redux'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -25,10 +26,12 @@ import {
   AlertCircle,
   Loader2
 } from 'lucide-react'
-import { RootState, AppDispatch } from '@/application/providers/store'
+import type { Game } from '@/domain/entities/Game'
+import { AppDispatch } from '@/application/providers/store'
 import { makeGameAction, setLoading, updateFromSocket, startNewGame, resetGame } from '@/application/providers/store/gameSlice'
+import { selectCurrentGame, selectGameBalance, selectGameError, selectGameLoading } from '@/application/providers/store/selectors/gameSelectors'
+import { selectWalletUser } from '@/application/providers/store/selectors/walletSelectors'
 import { createCardDisplay, createHiddenCard } from '@/lib/ui-helpers'
-import GameResultModal from '@/components/GameResultModal'
 import { useBalanceSync } from '@/hooks/useBalanceSync'
 import { useGameStats } from '@/hooks/useGameStats'
 import { useAudio } from '@/hooks/useAudio'
@@ -40,6 +43,15 @@ import { useSettingsStore } from '@/store/settingsStore'
 import { shouldSurrender } from '@/lib/game-logic'
 import { useSocket } from '@/hooks/useSocket'
 import { OptimisticGameState, requestQueue } from '@/lib/optimistic-updates'
+
+const GameResultModal = dynamic(() => import('@/components/GameResultModal'), {
+  loading: () => (
+    <div className="bg-black border-green-900/30 p-6 text-center text-green-400">
+      Calculating results...
+    </div>
+  ),
+  ssr: false,
+})
 
 // Memoized card component with smaller size and dynamic animation delay
 const MemoizedCard = memo(({ card, size, isRevealing, index, isDealer }: { 
@@ -525,8 +537,11 @@ DealConfirmationDialog.displayName = 'DealConfirmationDialog'
 // Main component
 const GameTable: React.FC = () => {
   const dispatch = useDispatch<AppDispatch>()
-  const { currentGame, balance, isLoading, error } = useSelector((state: RootState) => state.game)
-  const { user } = useSelector((state: RootState) => state.wallet)
+  const currentGame = useSelector(selectCurrentGame)
+  const balance = useSelector(selectGameBalance)
+  const isLoading = useSelector(selectGameLoading)
+  const error = useSelector(selectGameError)
+  const user = useSelector(selectWalletUser)
   
   // Use real game balance (off-chain from database)
   const { 
@@ -544,6 +559,13 @@ const GameTable: React.FC = () => {
   
   // WebSocket integration for real-time features (FAST game actions!)
   const socketManager = useSocket(user?.id || 'guest', offChainGBC || 1000)
+  
+  const gameSnapshotRef = useRef<Game | null>(currentGame)
+  const serverPatchManagerRef = useRef(new OptimisticGameState())
+
+  useEffect(() => {
+    gameSnapshotRef.current = currentGame
+  }, [currentGame])
   
   // Audio system
   const audio = useAudio()
@@ -727,7 +749,7 @@ const GameTable: React.FC = () => {
     if (currentGame.playerHand.cards.length !== 2) return false
     if (currentGame.hasSplit || currentGame.hasSurrendered) return false
     if (!currentGame.dealerHand.cards[0]) return false
-    
+
     // Convert to compatible Hand type by ensuring all required properties
     const compatibleHand = {
       ...currentGame.playerHand,
@@ -735,13 +757,34 @@ const GameTable: React.FC = () => {
       canSurrender: currentGame.playerHand.canSurrender ?? false,
       hasSplit: currentGame.playerHand.hasSplit ?? false
     }
-    
+
     return shouldSurrender(compatibleHand, currentGame.dealerHand.cards[0])
   }, [currentGame])
 
+  const reconcileServerGame = useCallback((result: any) => {
+    const mergedGame = serverPatchManagerRef.current.mergeServerPatch(
+      gameSnapshotRef.current,
+      {
+        fullGame: result?.game ?? result?.fullGame ?? null,
+        patch: result?.gamePatch ?? null,
+      }
+    )
+
+    if (mergedGame) {
+      gameSnapshotRef.current = mergedGame
+      dispatch(updateFromSocket({
+        game: mergedGame,
+        userBalance: result?.userBalance,
+        balanceDelta: result?.balanceDelta,
+      }))
+    }
+
+    return mergedGame
+  }, [dispatch])
+
   // Optimized event handlers
   const handleBetChange = useCallback((amount: number) => {
-    setBetAmount(amount)
+
   }, [])
 
   const handleDeal = useCallback(() => {
@@ -814,8 +857,7 @@ const GameTable: React.FC = () => {
         )
         // Play card deal sound
         audio.playCardDealSound()
-        // Update Redux state with WebSocket result
-        dispatch(updateFromSocket(result))
+        reconcileServerGame(result)
         return result
       } catch (error: any) {
         dispatch(setLoading(false))
@@ -866,8 +908,7 @@ const GameTable: React.FC = () => {
         )
         // Play card flip sound for dealer reveal
         audio.playCardFlipSound()
-        // Update Redux state with WebSocket result
-        dispatch(updateFromSocket(result))
+        reconcileServerGame(result)
         return result
       } catch (error: any) {
         dispatch(setLoading(false))
@@ -921,8 +962,7 @@ const GameTable: React.FC = () => {
           currentGame.id, 
           'double_down'
         )
-        // Update Redux state with WebSocket result
-        dispatch({ type: 'game/updateFromSocket', payload: result })
+        reconcileServerGame(result)
         return result
       } catch (error) {
         // Fallback to HTTP API if WebSocket fails
@@ -956,7 +996,7 @@ const GameTable: React.FC = () => {
         currentGame.id, 
         'insurance'
       )
-      dispatch({ type: 'game/updateFromSocket', payload: result })
+      reconcileServerGame(result)
     } catch (error) {
       console.warn('[GameTable] WebSocket failed, using HTTP fallback:', error)
       dispatch(makeGameAction({ 
@@ -993,7 +1033,7 @@ const GameTable: React.FC = () => {
         currentGame.id, 
         'split'
       )
-      dispatch({ type: 'game/updateFromSocket', payload: result })
+      reconcileServerGame(result)
     } catch (error) {
       console.warn('[GameTable] WebSocket failed, using HTTP fallback:', error)
       dispatch(makeGameAction({ 
@@ -1024,7 +1064,7 @@ const GameTable: React.FC = () => {
         currentGame.id, 
         'surrender'
       )
-      dispatch({ type: 'game/updateFromSocket', payload: result })
+      reconcileServerGame(result)
     } catch (error) {
       console.warn('[GameTable] WebSocket failed, using HTTP fallback:', error)
       dispatch(makeGameAction({ 

@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
+import type { Game } from '@/domain/entities/Game';
+import { OptimisticGameState } from '@/lib/optimistic-updates';
 
 interface GameState {
   id: string;
@@ -26,6 +28,17 @@ interface BalanceUpdate {
   timestamp: number;
 }
 
+interface SocketGameUpdate {
+  success: boolean;
+  fullGame?: Game | null;
+  gamePatch?: Partial<Game> | null;
+  userBalance?: number;
+  balanceDelta?: number;
+  changedKeys?: string[];
+  processingTime?: number;
+  timestamp: number;
+}
+
 export const useSocket = (playerId: string, initialBalance: number) => {
   const [socket, setSocket] = useState<Socket | null>(null);
   const [connected, setConnected] = useState(false);
@@ -33,6 +46,8 @@ export const useSocket = (playerId: string, initialBalance: number) => {
   const [lastUpdate, setLastUpdate] = useState<BalanceUpdate | null>(null);
   const [savedGame, setSavedGame] = useState<GameState | null>(null);
   const [validationResult, setValidationResult] = useState<any>(null);
+  const latestGameRef = useRef<Game | null>(null);
+  const patchManagerRef = useRef(new OptimisticGameState());
 
   useEffect(() => {
     // Connect to Socket.IO server with proper URL
@@ -184,12 +199,26 @@ export const useSocket = (playerId: string, initialBalance: number) => {
       }, 10000);
 
       // Listen for response
-      const handleUpdate = (data: any) => {
+      const handleUpdate = (data: SocketGameUpdate) => {
         console.log('[CLIENT] Received game:updated', data);
         clearTimeout(timeout);
         socket.off('game:updated', handleUpdate);
         socket.off('game:error', handleError);
-        resolve(data);
+
+        const mergedGame = patchManagerRef.current.mergeServerPatch(
+          latestGameRef.current,
+          {
+            fullGame: (data.fullGame ?? (data as any).game) || null,
+            patch: data.gamePatch ?? null,
+          }
+        );
+
+        latestGameRef.current = mergedGame;
+
+        resolve({
+          ...data,
+          game: mergedGame ?? data.fullGame ?? null,
+        });
       };
 
       const handleError = (error: any) => {
