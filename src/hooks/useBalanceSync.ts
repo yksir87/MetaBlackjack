@@ -1,13 +1,15 @@
 import { useEffect, useRef } from 'react'
 import { useDispatch, useSelector } from 'react-redux'
-import { RootState, AppDispatch } from '@/application/providers/store'
+import { AppDispatch } from '@/application/providers/store'
 import { updateUserBalance } from '@/application/providers/store/walletSlice'
 import { setLocalBalance } from '@/application/providers/store/gameSlice'
+import { selectGameBalance } from '@/application/providers/store/selectors/gameSelectors'
+import { selectWalletUser } from '@/application/providers/store/selectors/walletSelectors'
 
 export const useBalanceSync = () => {
   const dispatch = useDispatch<AppDispatch>()
-  const { balance: gameBalance } = useSelector((state: RootState) => state.game)
-  const { user } = useSelector((state: RootState) => state.wallet)
+  const gameBalance = useSelector(selectGameBalance)
+  const user = useSelector(selectWalletUser)
   
   // Use refs to prevent infinite loops
   const isSyncingFromWallet = useRef(false)

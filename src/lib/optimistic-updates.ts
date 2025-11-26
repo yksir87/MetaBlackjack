@@ -1,10 +1,16 @@
 // Optimistic UI updates for instant feedback
 // This makes the game feel instant even before server response
 
-import { Game } from '@/domain/entities/Game'
+import type { Game } from '@/domain/entities/Game'
+
+type ServerPatchPayload = {
+  fullGame?: Game | null
+  patch?: Partial<Game> | null
+}
 
 export class OptimisticGameState {
   private pendingActions: Map<string, any> = new Map()
+  private lastServerState: Game | null = null
   
   // Apply optimistic update immediately for instant UI feedback
   applyOptimisticAction(
@@ -48,6 +54,38 @@ export class OptimisticGameState {
   // Confirm when server responds successfully
   confirm(gameId: string): void {
     this.pendingActions.delete(gameId)
+  }
+
+  mergeServerPatch(currentGame: Game | null, payload: ServerPatchPayload): Game | null {
+    if (payload.fullGame) {
+      this.lastServerState = payload.fullGame
+      return payload.fullGame
+    }
+
+    if (!payload.patch) {
+      return currentGame ?? this.lastServerState
+    }
+
+    const base = currentGame ?? this.lastServerState
+    if (!base) {
+      const fallback = { ...payload.patch } as Game
+      this.lastServerState = fallback
+      return fallback
+    }
+
+    const merged: Game = {
+      ...base,
+      ...payload.patch,
+      playerHand: payload.patch.playerHand
+        ? { ...base.playerHand, ...payload.patch.playerHand }
+        : base.playerHand,
+      dealerHand: payload.patch.dealerHand
+        ? { ...base.dealerHand, ...payload.patch.dealerHand }
+        : base.dealerHand,
+    }
+
+    this.lastServerState = merged
+    return merged
   }
 }
 

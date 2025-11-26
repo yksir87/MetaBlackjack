@@ -2,7 +2,7 @@
 
 import React, { useEffect } from 'react'
 import { useRouter } from 'next/navigation'
-import { useDispatch } from 'react-redux'
+import { useDispatch, useSelector } from 'react-redux'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Label } from '@/components/ui/label'
@@ -12,10 +12,12 @@ import { useWallet } from '@/web3/useWallet'
 import { switchToPolygonAmoy } from '@/web3/config'
 import { fetchUserByWallet, clearUser } from '@/application/providers/store/walletSlice'
 import { AppDispatch } from '@/application/providers/store'
+import { selectWalletUser } from '@/application/providers/store/selectors/walletSelectors'
 
 export default function WalletConnection() {
   const router = useRouter()
   const dispatch = useDispatch<AppDispatch>()
+  const walletUser = useSelector(selectWalletUser)
   const {
     isConnected,
     address,
